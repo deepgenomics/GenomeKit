@@ -5,7 +5,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>genome_kit.interval_data &mdash; GenomeKit 7.8.0 documentation</title>
+  <title>genome_kit.interval_data &mdash; GenomeKit 7.8.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
 
@@ -13,7 +13,7 @@
     <link rel="shortcut icon" href="../../_static/favicon.ico"/>
       <script src="../../_static/jquery.js?v=5d32c60e"></script>
       <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../../_static/documentation_options.js?v=d7ade025"></script>
+      <script src="../../_static/documentation_options.js?v=73d5643c"></script>
       <script src="../../_static/doctools.js?v=9a2dae69"></script>
       <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/js/theme.js"></script>
@@ -77,16 +77,28 @@
            <div itemprop="articleBody">
              
   <h1>Source code for genome_kit.interval_data</h1><div class="highlight"><pre>
-<span></span><span class="kn">from</span><span class="w"> </span><span class="nn">.diseq</span><span class="w"> </span><span class="kn">import</span> <span class="n">DisjointIntervalSequence</span>
+<span></span><span class="kn">from</span><span class="w"> </span><span class="nn">._disjoint_view</span><span class="w"> </span><span class="kn">import</span> <span class="n">DisjointView</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">._indexing</span><span class="w"> </span><span class="kn">import</span> <span class="n">BASIC_INDICES</span><span class="p">,</span> <span class="n">key_layout</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.diseq</span><span class="w"> </span><span class="kn">import</span> <span class="n">DisjointIntervalSequence</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.interval</span><span class="w"> </span><span class="kn">import</span> <span class="n">Interval</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TypeAlias</span><span class="p">,</span> <span class="n">Sequence</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TypeAlias</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">numpy.typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">ArrayLike</span>
 
 <span class="c1"># Interval-like types IntervalData can be backed by and indexed with. Both present</span>
 <span class="c1"># the same 5'-&gt;3' coordinate-space interface (__len__, strand, end5.start, expand,</span>
 <span class="c1"># as_opposite_strand, contains), so IntervalData stays agnostic to which one it holds.</span>
 <span class="n">_INTERVAL_LIKE</span> <span class="o">=</span> <span class="p">(</span><span class="n">Interval</span><span class="p">,</span> <span class="n">DisjointIntervalSequence</span><span class="p">)</span>
 <span class="n">IntervalLike</span><span class="p">:</span> <span class="n">TypeAlias</span> <span class="o">=</span> <span class="n">Interval</span> <span class="o">|</span> <span class="n">DisjointIntervalSequence</span>
+
+<span class="c1"># The keys IntervalData can be indexed by, for error messages.</span>
+<span class="n">_SUPPORTED_KEYS</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"an Interval, a DisjointIntervalSequence or a list of Intervals, or "</span>
+    <span class="o">+</span> <span class="n">BASIC_INDICES</span>
+<span class="p">)</span>
+
+<span class="c1"># Python sequences converted to a numpy.ndarray.</span>
+<span class="n">_CONVERTED_SEQUENCES</span> <span class="o">=</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">,</span> <span class="nb">range</span><span class="p">)</span>
 
 
 <div class="viewcode-block" id="IntervalData">
@@ -97,11 +109,14 @@
 <span class="sd">    Conceptually, an IntervalData is similar to a :py:class:`~genome_kit.GenomeTrack`,</span>
 <span class="sd">    but in-memory (doesn't require a file) and scoped to a single interval-like object.</span>
 
-<span class="sd">    Array indexing via ``[index]`` acts directly on ``data``. Array splicing (via</span>
-<span class="sd">    ``slice``, :py:class:`~genome_kit.Interval`, or</span>
+<span class="sd">    Indexing via ``[index]`` (an integer, ``slice``, tuple,</span>
+<span class="sd">    :py:class:`~genome_kit.Interval`, or</span>
 <span class="sd">    :py:class:`~genome_kit.DisjointIntervalSequence`) splices both the ``interval``</span>
-<span class="sd">    and ``data``; the associated ``data`` is assumed to be unstranded 5'-&gt;3', so</span>
-<span class="sd">    splicing via the opposite strand will reverse the ``data`` (similar to tracks).</span>
+<span class="sd">    and ``data``, and returns an IntervalData, unless an integer selects a single</span>
+<span class="sd">    position on the aligned axis, in which case the indexed ``data`` is returned as</span>
+<span class="sd">    NumPy would; the associated ``data`` is</span>
+<span class="sd">    assumed to be unstranded 5'-&gt;3', so splicing via the opposite strand will</span>
+<span class="sd">    reverse the ``data`` (similar to tracks).</span>
 
 <span class="sd">    Examples</span>
 <span class="sd">    --------</span>
@@ -121,15 +136,15 @@
 <span class="sd">    &gt;&gt;&gt; str(interval_data[position.shift(100).expand(0, 100)])</span>
 <span class="sd">    '&lt;&lt;class \'numpy.ndarray\'&gt; indexed by &lt;Interval("chr7", "+", 100100, 100200, "hg19")&gt;&gt;'</span>
 <span class="sd">    &gt;&gt;&gt;</span>
-<span class="sd">    &gt;&gt;&gt; # Indexing with __getitem__ is applied to the data array</span>
-<span class="sd">    &gt;&gt;&gt; interval_data[1, 0, 0]</span>
-<span class="sd">    5000</span>
+<span class="sd">    &gt;&gt;&gt; # Indexing with __getitem__ behaves like NumPy</span>
+<span class="sd">    &gt;&gt;&gt; interval_data[1, 0, 2:4]</span>
+<span class="sd">    array([5002, 5003])</span>
 
 <span class="sd">    """</span>
 
 <div class="viewcode-block" id="IntervalData.__init__">
 <a class="viewcode-back" href="../../api.html#genome_kit.IntervalData.__init__">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">interval</span><span class="p">:</span> <span class="n">IntervalLike</span><span class="p">,</span> <span class="n">data</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">interval</span><span class="p">:</span> <span class="n">IntervalLike</span><span class="p">,</span> <span class="n">data</span><span class="p">:</span> <span class="n">ArrayLike</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Initialize an IntervalData.</span>
 
 <span class="sd">        An IntervalData can be backed by either a :py:class:`~genome_kit.Interval` or a</span>
@@ -143,8 +158,10 @@
 <span class="sd">            The genomic :py:class:`~genome_kit.Interval` or</span>
 <span class="sd">            :py:class:`~genome_kit.DisjointIntervalSequence` of interest.</span>
 <span class="sd">        data</span>
-<span class="sd">            An ``array_like`` the same length as ``interval`` along ``axis`` and</span>
-<span class="sd">            ordered 5'-&gt;3'.</span>
+<span class="sd">            An ``ArrayLike`` the same length as ``interval`` along ``axis`` and</span>
+<span class="sd">            ordered 5'-&gt;3'. A ``numpy.ndarray`` or ``DisjointView`` is stored as</span>
+<span class="sd">            is, so writes reach it; a ``list``, ``tuple`` or ``range`` is</span>
+<span class="sd">            converted to a ``numpy.ndarray``.</span>
 <span class="sd">        axis</span>
 <span class="sd">            Axis of the multidimensional ``data`` aligned to ``interval``.</span>
 <span class="sd">            Defaults to 0.</span>
@@ -153,11 +170,16 @@
 <span class="sd">        ------</span>
 <span class="sd">        IndexError</span>
 <span class="sd">            If ``axis`` is negative.</span>
+<span class="sd">        NotImplementedError</span>
+<span class="sd">            If ``data`` is a subclass of ``numpy.ndarray`` (e.g.</span>
+<span class="sd">            ``numpy.ma.MaskedArray``, ``numpy.matrix``, ``numpy.recarray`` or</span>
+<span class="sd">            ``numpy.memmap``).</span>
 <span class="sd">        ValueError</span>
 <span class="sd">            If the length of ``data`` along ``axis`` does not match ``interval``.</span>
 <span class="sd">        TypeError</span>
 <span class="sd">            If ``interval`` is neither an :py:class:`~genome_kit.Interval` nor a</span>
-<span class="sd">            :py:class:`~genome_kit.DisjointIntervalSequence`.</span>
+<span class="sd">            :py:class:`~genome_kit.DisjointIntervalSequence`, or if ``data`` is not</span>
+<span class="sd">            one of the types above.</span>
 
 <span class="sd">        Examples</span>
 <span class="sd">        --------</span>
@@ -187,15 +209,24 @@
 
         <span class="k">if</span> <span class="n">axis</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">IndexError</span><span class="p">(</span><span class="s2">"axis </span><span class="si">{}</span><span class="s2"> must be non-negative."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="n">axis</span><span class="p">))</span>
-        <span class="k">if</span> <span class="p">(</span>
-            <span class="n">axis</span> <span class="o">==</span> <span class="mi">0</span>
-            <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">interval</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
-            <span class="ow">or</span> <span class="n">axis</span> <span class="o">&gt;</span> <span class="mi">0</span>
-            <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">interval</span><span class="p">)</span> <span class="o">!=</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span>
-        <span class="p">):</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
+            <span class="c1"># Subclasses may change indexing, concatenation or assignment.</span>
+            <span class="k">if</span> <span class="nb">type</span><span class="p">(</span><span class="n">data</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span>
+                    <span class="s2">"</span><span class="si">{}</span><span class="s2"> data is not supported; use a numpy.ndarray."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="nb">type</span><span class="p">(</span><span class="n">data</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="p">)</span>
+                <span class="p">)</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">_CONVERTED_SEQUENCES</span><span class="p">):</span>
+            <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">DisjointView</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="s2">"data must be a numpy.ndarray, list, tuple or range, got </span><span class="si">{}</span><span class="s2">."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span>
+                    <span class="nb">type</span><span class="p">(</span><span class="n">data</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+                <span class="p">)</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">interval</span><span class="p">)</span> <span class="o">!=</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="n">axis</span><span class="p">]:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
                 <span class="s2">"interval (</span><span class="si">{}</span><span class="s2">) and data axis (</span><span class="si">{}</span><span class="s2">) must be of the same length."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span>
-                    <span class="nb">len</span><span class="p">(</span><span class="n">interval</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span> <span class="k">if</span> <span class="n">axis</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span>
+                    <span class="nb">len</span><span class="p">(</span><span class="n">interval</span><span class="p">),</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span>
                 <span class="p">)</span>
             <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">=</span> <span class="n">axis</span>
@@ -248,19 +279,48 @@
         <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_interval</span><span class="p">)</span></div>
 
 
+<div class="viewcode-block" id="IntervalData.__iter__">
+<a class="viewcode-back" href="../../api.html#genome_kit.IntervalData.__iter__">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__iter__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Iterate over the aligned positions, 5'-&gt;3'.</span>
+
+<span class="sd">        Each item is ``data`` indexed by one position on the aligned axis, as</span>
+<span class="sd">        returned by an integer key (see :py:meth:`__getitem__`).</span>
+
+<span class="sd">        Examples</span>
+<span class="sd">        --------</span>
+<span class="sd">        &gt;&gt;&gt; data = np.arange(6).reshape(2, 3)</span>
+<span class="sd">        &gt;&gt;&gt; interval = Interval("chr1", "+", 100, 103, "hg19")</span>
+<span class="sd">        &gt;&gt;&gt; [list(x) for x in IntervalData(interval, data, axis=1)]</span>
+<span class="sd">        [[0, 3], [1, 4], [2, 5]]</span>
+<span class="sd">        """</span>
+        <span class="n">leading_slices</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">*</span> <span class="p">(</span><span class="nb">slice</span><span class="p">(</span><span class="kc">None</span><span class="p">),)</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">)):</span>
+            <span class="k">yield</span> <span class="bp">self</span><span class="p">[</span><span class="n">leading_slices</span> <span class="o">+</span> <span class="p">(</span><span class="n">i</span><span class="p">,)]</span></div>
+
+
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">interval</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">IntervalLike</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Return the backing interval-like object."""</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_interval</span>
 
     <span class="nd">@property</span>
-    <span class="k">def</span><span class="w"> </span><span class="nf">data</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">"""Return the backing data array."""</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
-            <span class="n">read_only_view</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="o">.</span><span class="n">view</span><span class="p">()</span>
-            <span class="n">read_only_view</span><span class="o">.</span><span class="n">flags</span><span class="o">.</span><span class="n">writeable</span> <span class="o">=</span> <span class="kc">False</span>
-            <span class="k">return</span> <span class="n">read_only_view</span>
-        <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">data</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span> <span class="o">|</span> <span class="n">DisjointView</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return a read-only view of the backing data array.</span>
+
+<span class="sd">        If data array backing the IntervalData is a ``numpy.ndarray``, the returned view</span>
+<span class="sd">        shares its memory, so later writes on the IntervalData (or to the array) are</span>
+<span class="sd">        reflected in the returned view.</span>
+
+<span class="sd">        If the backing data is a ``DisjointView`` (e.g. after indexing with a</span>
+<span class="sd">        :py:class:`~genome_kit.DisjointIntervalSequence` or a ``list`` of</span>
+<span class="sd">        Intervals), no single array can share memory with the gapped regions, so</span>
+<span class="sd">        this returns a view of a fresh concatenation of them: a snapshot that does</span>
+<span class="sd">        not reflect later writes. Access ``data`` again to see them.</span>
+<span class="sd">        """</span>
+        <span class="n">read_only_view</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="o">.</span><span class="n">view</span><span class="p">()</span>
+        <span class="n">read_only_view</span><span class="o">.</span><span class="n">flags</span><span class="o">.</span><span class="n">writeable</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="k">return</span> <span class="n">read_only_view</span>
 
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">axis</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
@@ -283,6 +343,8 @@
 
 <span class="sd">        Raises</span>
 <span class="sd">        ------</span>
+<span class="sd">        IndexError</span>
+<span class="sd">            If ``slice_index`` stops before its start, or after it with a negative step.</span>
 <span class="sd">        KeyError</span>
 <span class="sd">            If ``slice_index`` has a step other than ``±1``.</span>
 <span class="sd">        """</span>
@@ -290,6 +352,12 @@
         <span class="n">start</span><span class="p">,</span> <span class="n">stop</span><span class="p">,</span> <span class="n">step</span> <span class="o">=</span> <span class="n">slice_index</span><span class="o">.</span><span class="n">indices</span><span class="p">(</span><span class="n">length</span><span class="p">)</span>
         <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">step</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span><span class="s2">"discontinuous steps are not supported for intervals."</span><span class="p">)</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">stop</span> <span class="o">-</span> <span class="n">start</span><span class="p">)</span> <span class="o">*</span> <span class="n">step</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">IndexError</span><span class="p">(</span>
+                <span class="s2">"a slice with step </span><span class="si">{}</span><span class="s2"> must not stop (</span><span class="si">{}</span><span class="s2">) </span><span class="si">{}</span><span class="s2"> its start (</span><span class="si">{}</span><span class="s2">)."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span>
+                    <span class="n">step</span><span class="p">,</span> <span class="n">stop</span><span class="p">,</span> <span class="s2">"before"</span> <span class="k">if</span> <span class="n">step</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="s2">"after"</span><span class="p">,</span> <span class="n">start</span>
+                <span class="p">)</span>
+            <span class="p">)</span>
 
         <span class="k">if</span> <span class="n">step</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
             <span class="n">upstream</span> <span class="o">=</span> <span class="o">-</span><span class="n">start</span>
@@ -411,25 +479,29 @@
 <a class="viewcode-back" href="../../api.html#genome_kit.IntervalData.__getitem__">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="fm">__getitem__</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="nb">slice</span> <span class="o">|</span> <span class="nb">tuple</span> <span class="o">|</span> <span class="nb">int</span> <span class="o">|</span> <span class="n">IntervalLike</span> <span class="o">|</span> <span class="nb">list</span><span class="p">[</span><span class="n">Interval</span><span class="p">]</span>
-    <span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"IntervalData"</span> <span class="o">|</span> <span class="n">Sequence</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Index the data, or splice both the interval and data together.</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"IntervalData | np.ndarray | DisjointView"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Splice both the interval and data together.</span>
 
-<span class="sd">        An integer (or a tuple whose aligned-axis entry is an integer) indexes</span>
-<span class="sd">        ``data`` directly and returns the raw array value.</span>
-
-<span class="sd">        A ``slice``, an :py:class:`~genome_kit.Interval`, a</span>
-<span class="sd">        :py:class:`~genome_kit.DisjointIntervalSequence`, or a ``list`` of</span>
-<span class="sd">        non-overlapping :py:class:`~genome_kit.Interval` objects slices both</span>
-<span class="sd">        ``interval`` and ``data`` and returns a new :py:class:`IntervalData` whose</span>
-<span class="sd">        ``interval`` and ``data`` still line up. Splicing onto the opposite strand</span>
-<span class="sd">        reverses ``data``, so index 0 always corresponds to the 5' end of the</span>
-<span class="sd">        result.</span>
+<span class="sd">        Slices and Interval-like keys return a new :py:class:`IntervalData` whose</span>
+<span class="sd">        ``interval`` and ``data`` still line up. Splicing onto the opposite strand reverses</span>
+<span class="sd">        ``data``, so index 0 always corresponds to the 5' end of the result.</span>
 
 <span class="sd">        A plain ``slice`` selects a sub-range along the aligned axis; a negative step</span>
 <span class="sd">        reverses the slice and flips the strand of the interval, so the data</span>
 <span class="sd">        and interval stay consistent. Only steps of ``±1`` are supported.</span>
-<span class="sd">        If ``axis &gt; 0``, a regular slice is ambigous. Use a tuple that slices the</span>
-<span class="sd">        aligned axis explicitly instead.</span>
+<span class="sd">        An integer selects a single position along the aligned axis. There is no</span>
+<span class="sd">        interval left to align, so the result is ``data`` indexed exactly as NumPy</span>
+<span class="sd">        would index it (dropping the aligned axis), not an IntervalData. As with</span>
+<span class="sd">        NumPy, basic indexing returns a view, so chained writes such as</span>
+<span class="sd">        ``interval_data[5][3] = 0`` reach the original ``data``.</span>
+<span class="sd">        If ``axis &gt; 0``, a plain ``slice`` or integer is ambiguous. Use a tuple that</span>
+<span class="sd">        indexes the aligned axis explicitly instead.</span>
+
+<span class="sd">        A tuple indexes ``data`` with NumPy basic indexing (integers, slices,</span>
+<span class="sd">        ``None`` and ``Ellipsis``). Its aligned-axis entry is applied as above;</span>
+<span class="sd">        the other entries apply to ``data`` only, and the aligned axis of the result</span>
+<span class="sd">        moves to account for any dimensions they remove or insert. Advanced</span>
+<span class="sd">        indexing (index arrays and masks) is not supported.</span>
 
 <span class="sd">        Indexing with an Interval-like (:py:class:`~genome_kit.Interval`,</span>
 <span class="sd">        :py:class:`~genome_kit.DisjointIntervalSequence`, ``List[Interval]``) key</span>
@@ -440,14 +512,18 @@
 <span class="sd">        Raises</span>
 <span class="sd">        ------</span>
 <span class="sd">        IndexError</span>
-<span class="sd">            If ``item`` is a plain ``slice`` and the aligned axis is not axis 0,</span>
-<span class="sd">            or if an Interval-like ``item`` is not contained within ``interval``.</span>
+<span class="sd">            If ``item`` is a plain ``slice`` or integer and the aligned axis is not</span>
+<span class="sd">            axis 0, or if the key is not well-formed.</span>
 <span class="sd">        KeyError</span>
 <span class="sd">            If ``item`` is a ``slice`` (or a tuple whose aligned-axis entry is a</span>
 <span class="sd">            ``slice``) with a step other than ``±1``.</span>
+<span class="sd">        NotImplementedError</span>
+<span class="sd">            If ``item`` (or an entry of a tuple ``item``) is an advanced index: an</span>
+<span class="sd">            index array, a nested sequence or a mask.</span>
 <span class="sd">        TypeError</span>
-<span class="sd">            If ``item`` is a ``list`` containing an element that is not an</span>
-<span class="sd">            :py:class:`~genome_kit.Interval`.</span>
+<span class="sd">            If ``item`` (or an entry of a tuple ``item``) is not one of the</span>
+<span class="sd">            supported index types, or if ``item`` is a ``list`` containing an</span>
+<span class="sd">            element that is not an :py:class:`~genome_kit.Interval`.</span>
 <span class="sd">        ValueError</span>
 <span class="sd">            If ``item`` is a ``list`` containing two overlapping Intervals.</span>
 
@@ -456,7 +532,7 @@
 <span class="sd">        &gt;&gt;&gt; data = np.arange(30).reshape(3, 10)</span>
 <span class="sd">        &gt;&gt;&gt; interval = Interval("chr1", "+", 100, 103, "hg19")</span>
 <span class="sd">        &gt;&gt;&gt; interval_data = IntervalData(interval, data)</span>
-<span class="sd">        &gt;&gt;&gt; interval_data[0]           # first position along the interval</span>
+<span class="sd">        &gt;&gt;&gt; interval_data[0]                   # data at the first position</span>
 <span class="sd">        array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])</span>
 <span class="sd">        &gt;&gt;&gt;</span>
 <span class="sd">        &gt;&gt;&gt; sub = interval_data[1:]            # drop the first position</span>
@@ -475,33 +551,55 @@
 <span class="sd">        &gt;&gt;&gt; sub.interval == key</span>
 <span class="sd">        True</span>
 <span class="sd">        """</span>
-        <span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span>
-        <span class="n">axis</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span>
-
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="nb">slice</span><span class="p">):</span>
-            <span class="k">if</span> <span class="n">axis</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-                <span class="k">raise</span> <span class="ne">IndexError</span><span class="p">(</span>
-                    <span class="s2">"aligned axis </span><span class="si">{}</span><span class="s2"> requires multidimensional slice."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="n">axis</span><span class="p">)</span>
-                <span class="p">)</span>
-            <span class="k">return</span> <span class="n">IntervalData</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_get_interval</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_interval</span><span class="p">,</span> <span class="n">item</span><span class="p">),</span> <span class="n">data</span><span class="p">[</span><span class="n">item</span><span class="p">])</span>
-        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">):</span>
-            <span class="n">index</span> <span class="o">=</span> <span class="n">item</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span>
-            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="nb">slice</span><span class="p">):</span>
-                <span class="k">return</span> <span class="n">IntervalData</span><span class="p">(</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">_get_interval</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_interval</span><span class="p">,</span> <span class="n">index</span><span class="p">),</span> <span class="n">data</span><span class="p">[</span><span class="n">item</span><span class="p">],</span> <span class="n">axis</span>
-                <span class="p">)</span>
-            <span class="k">return</span> <span class="n">data</span><span class="p">[</span><span class="n">item</span><span class="p">]</span>
-        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">_INTERVAL_LIKE</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="nb">list</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">_INTERVAL_LIKE</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="nb">list</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_interval_like</span><span class="p">(</span><span class="n">item</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">data</span><span class="p">[</span><span class="n">item</span><span class="p">]</span></div>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_index</span><span class="p">(</span><span class="n">item</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="p">(</span><span class="nb">slice</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">IndexError</span><span class="p">(</span>
+                    <span class="s2">"aligned axis </span><span class="si">{}</span><span class="s2"> requires multidimensional index."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">)</span>
+                <span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_index</span><span class="p">((</span><span class="n">item</span><span class="p">,))</span></div>
 
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_get_index</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"IntervalData | np.ndarray | DisjointView"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the sub-``IntervalData`` selected by a tuple of basic indices.</span>
+
+<span class="sd">        If the aligned-axis entry is an integer, return ``data`` indexed by</span>
+<span class="sd">        ``item`` instead, as NumPy would.</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        IndexError</span>
+<span class="sd">            If ``item`` has too many indices or more than one ``Ellipsis``, or if</span>
+<span class="sd">            an integer on the aligned axis is out of bounds.</span>
+<span class="sd">        KeyError</span>
+<span class="sd">            If the aligned-axis entry is a ``slice`` with a step other than ``±1``.</span>
+<span class="sd">        NotImplementedError</span>
+<span class="sd">            If an entry of ``item`` is an index array, a nested sequence or a mask.</span>
+<span class="sd">        TypeError</span>
+<span class="sd">            If an entry of ``item`` is not an integer, ``slice``, ``None`` or</span>
+<span class="sd">            ``Ellipsis``.</span>
+<span class="sd">        """</span>
+        <span class="n">layout</span> <span class="o">=</span> <span class="n">key_layout</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="o">.</span><span class="n">ndim</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">,</span> <span class="n">_SUPPORTED_KEYS</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">layout</span><span class="o">.</span><span class="n">new_axis</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="c1"># The aligned axis was dropped, so there is no interval</span>
+            <span class="c1"># left to align: return `data` directly</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">[</span><span class="n">item</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">IntervalData</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_get_interval</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_interval</span><span class="p">,</span> <span class="n">layout</span><span class="o">.</span><span class="n">expanded_key</span><span class="p">[</span><span class="n">layout</span><span class="o">.</span><span class="n">axis_key_index</span><span class="p">]),</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">[</span><span class="n">item</span><span class="p">],</span>
+            <span class="n">layout</span><span class="o">.</span><span class="n">new_axis</span><span class="p">,</span>
+        <span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_get_interval_like</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">IntervalLike</span> <span class="o">|</span> <span class="nb">list</span><span class="p">[</span><span class="n">Interval</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="s2">"IntervalData"</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Return the sub-``IntervalData`` selected by an interval-like item.</span>
 
 <span class="sd">        If ``item`` is a :py:class:`~genome_kit.DisjointIntervalSequence` or ``List``,</span>
-<span class="sd">        the multi-region data returned from this IntervalData is</span>
-<span class="sd">        concatenated along the aligned axis, in 5'-&gt;3' order.</span>
+<span class="sd">        the multi-region data returned from this IntervalData is presented as its</span>
+<span class="sd">        concatenation along the aligned axis, in 5'-&gt;3' order (see</span>
+<span class="sd">        :py:meth:`_concat_pieces`).</span>
 
 <span class="sd">        Raises</span>
 <span class="sd">        ------</span>
@@ -527,21 +625,21 @@
             <span class="n">slice_index</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">slices</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">IntervalData</span><span class="p">(</span><span class="n">lifted</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">[</span><span class="n">slice_index</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">)</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_concat_pieces</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">intervals</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Interval</span><span class="p">]):</span>
-<span class="w">        </span><span class="sd">"""Fetch and concatenate the data slices for ``intervals`` (in order)</span>
-<span class="sd">        along the aligned axis.</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_concat_pieces</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">intervals</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Interval</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span> <span class="o">|</span> <span class="n">DisjointView</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Fetch the data slices for ``intervals`` and join them (in order) along</span>
+<span class="sd">        the aligned axis.</span>
+
+<span class="sd">        If provided multiple intervals, the result is wrapped in a ``DisjointView``.</span>
 <span class="sd">        """</span>
-        <span class="n">pieces</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_get_interval_like</span><span class="p">(</span><span class="n">iv</span><span class="p">)</span><span class="o">.</span><span class="n">data</span> <span class="k">for</span> <span class="n">iv</span> <span class="ow">in</span> <span class="n">intervals</span><span class="p">]</span>
-        <span class="k">return</span> <span class="n">pieces</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">pieces</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">pieces</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">)</span>
+        <span class="n">pieces</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_get_interval_like</span><span class="p">(</span><span class="n">iv</span><span class="p">)</span><span class="o">.</span><span class="n">_data</span> <span class="k">for</span> <span class="n">iv</span> <span class="ow">in</span> <span class="n">intervals</span><span class="p">]</span>
+        <span class="c1"># Return a DisjointView as np.concatenate creates a copy</span>
+        <span class="k">return</span> <span class="n">pieces</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">pieces</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="n">DisjointView</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">,</span> <span class="n">pieces</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">)</span>
 
     <span class="c1"># The forms a value assigned via an interval-like key may take. See</span>
     <span class="c1"># :py:meth:`_resolve_value_form`.</span>
     <span class="n">_SCALAR</span> <span class="o">=</span> <span class="s2">"scalar"</span>
     <span class="n">_BLOCK</span> <span class="o">=</span> <span class="s2">"block"</span>
     <span class="n">_POSITION</span> <span class="o">=</span> <span class="s2">"position"</span>
-
-    <span class="k">def</span><span class="w"> </span><span class="nf">_data_shape</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">:</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="o">.</span><span class="n">shape</span> <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">,</span> <span class="s2">"shape"</span><span class="p">)</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">shape</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">)</span>
 
     <span class="nd">@staticmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">_value_shape</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
@@ -584,7 +682,7 @@
         <span class="n">shape</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_value_shape</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">shape</span> <span class="o">==</span> <span class="p">():</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_SCALAR</span>
-        <span class="n">data_shape</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_shape</span><span class="p">()</span>
+        <span class="n">data_shape</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="o">.</span><span class="n">shape</span>
         <span class="n">block</span> <span class="o">=</span> <span class="n">data_shape</span><span class="p">[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">]</span> <span class="o">+</span> <span class="p">(</span><span class="n">total</span><span class="p">,)</span> <span class="o">+</span> <span class="n">data_shape</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">+</span> <span class="mi">1</span> <span class="p">:]</span>
         <span class="n">position</span> <span class="o">=</span> <span class="n">data_shape</span><span class="p">[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">]</span> <span class="o">+</span> <span class="n">data_shape</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">+</span> <span class="mi">1</span> <span class="p">:]</span>
         <span class="k">if</span> <span class="n">shape</span> <span class="o">==</span> <span class="n">block</span><span class="p">:</span>
@@ -648,6 +746,7 @@
         <span class="n">form</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_resolve_value_form</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">sum</span><span class="p">(</span><span class="n">lengths</span><span class="p">))</span>
 
         <span class="k">if</span> <span class="n">form</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">_BLOCK</span><span class="p">:</span>
+            <span class="n">value</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>  <span class="c1"># Creates a copy incase value shares memory with self._data</span>
             <span class="n">offset</span> <span class="o">=</span> <span class="mi">0</span>
             <span class="k">for</span> <span class="n">interval</span><span class="p">,</span> <span class="n">length</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">keys</span><span class="p">,</span> <span class="n">lengths</span><span class="p">):</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">_set_slice</span><span class="p">(</span><span class="n">interval</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_slice_axis</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">offset</span><span class="p">,</span> <span class="n">offset</span> <span class="o">+</span> <span class="n">length</span><span class="p">))</span>
@@ -666,7 +765,7 @@
 <span class="sd">        """</span>
         <span class="n">slice_index</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_slice</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_interval</span><span class="p">,</span> <span class="n">key</span><span class="p">)</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="n">slices</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_data_shape</span><span class="p">())</span> <span class="o">*</span> <span class="p">[</span><span class="nb">slice</span><span class="p">(</span><span class="kc">None</span><span class="p">)]</span>
+            <span class="n">slices</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">*</span> <span class="p">[</span><span class="nb">slice</span><span class="p">(</span><span class="kc">None</span><span class="p">)]</span>
             <span class="n">slices</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">]</span> <span class="o">=</span> <span class="n">slice_index</span>
             <span class="n">slice_index</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">slices</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">[</span><span class="n">slice_index</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span>
@@ -675,19 +774,18 @@
 <span class="w">        </span><span class="sd">"""Return ``value`` sliced to ``[start:stop)`` along the aligned axis</span>
 <span class="sd">        of this IntervalData.</span>
 <span class="sd">        """</span>
-        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s2">"shape"</span><span class="p">):</span>
-            <span class="n">slices</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">ndim</span> <span class="o">*</span> <span class="p">[</span><span class="nb">slice</span><span class="p">(</span><span class="kc">None</span><span class="p">)]</span>
-            <span class="n">slices</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">]</span> <span class="o">=</span> <span class="nb">slice</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">stop</span><span class="p">)</span>
-            <span class="k">return</span> <span class="n">value</span><span class="p">[</span><span class="nb">tuple</span><span class="p">(</span><span class="n">slices</span><span class="p">)]</span>
-        <span class="k">return</span> <span class="n">value</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">stop</span><span class="p">]</span>
+        <span class="n">slices</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">ndim</span> <span class="o">*</span> <span class="p">[</span><span class="nb">slice</span><span class="p">(</span><span class="kc">None</span><span class="p">)]</span>
+        <span class="n">slices</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">]</span> <span class="o">=</span> <span class="nb">slice</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">stop</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">value</span><span class="p">[</span><span class="nb">tuple</span><span class="p">(</span><span class="n">slices</span><span class="p">)]</span>
 
 <div class="viewcode-block" id="IntervalData.__setitem__">
 <a class="viewcode-back" href="../../api.html#genome_kit.IntervalData.__setitem__">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="fm">__setitem__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">key</span><span class="p">:</span> <span class="nb">slice</span> <span class="o">|</span> <span class="nb">tuple</span> <span class="o">|</span> <span class="n">IntervalLike</span> <span class="o">|</span> <span class="nb">list</span><span class="p">[</span><span class="n">Interval</span><span class="p">],</span> <span class="n">value</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Assign into ``data`` in place.</span>
 
-<span class="sd">        When setting by a ``slice`` or tuple key, the value is forwarded directly</span>
-<span class="sd">        to the underlying array.</span>
+<span class="sd">        When setting by a ``slice``, integer or tuple key, the value is forwarded</span>
+<span class="sd">        directly to the underlying array. Only basic indexing</span>
+<span class="sd">        (integers, slices, ``None`` and ``Ellipsis``) is supported.</span>
 
 <span class="sd">        When setting by an Interval-like key (:py:class:`~genome_kit.Interval`, a</span>
 <span class="sd">        :py:class:`~genome_kit.DisjointIntervalSequence`, or a ``list`` of</span>
@@ -708,11 +806,16 @@
 <span class="sd">        Raises</span>
 <span class="sd">        ------</span>
 <span class="sd">        IndexError</span>
-<span class="sd">            If ``key`` is a plain ``slice`` and the aligned axis is not axis 0,</span>
-<span class="sd">            or if an interval-like ``key`` is not contained within ``interval``.</span>
+<span class="sd">            If ``key`` is a plain ``slice`` or integer and the aligned axis is not axis 0,</span>
+<span class="sd">            if an interval-like ``key`` is not contained within ``interval``, or</span>
+<span class="sd">            if ``key``'s indices don't match the expected shape.</span>
+<span class="sd">        NotImplementedError</span>
+<span class="sd">            If ``key`` (or an entry of a tuple ``key``) is an advanced index: an</span>
+<span class="sd">            index array, a nested sequence or a mask.</span>
 <span class="sd">        TypeError</span>
-<span class="sd">            If ``key`` is a ``list`` containing an element that is not an</span>
-<span class="sd">            :py:class:`~genome_kit.Interval`.</span>
+<span class="sd">            If ``key`` (or an entry of a tuple ``key``) is not one of the supported</span>
+<span class="sd">            index types, or if ``key`` is a ``list`` containing an element that is</span>
+<span class="sd">            not an :py:class:`~genome_kit.Interval`.</span>
 <span class="sd">        ValueError</span>
 <span class="sd">            If ``key`` is an empty ``list`` or a ``list`` containing two</span>
 <span class="sd">            overlapping Intervals, or if ``value`` matches none of the accepted</span>
@@ -738,10 +841,15 @@
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">_INTERVAL_LIKE</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="nb">list</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_set_interval_like</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
             <span class="k">return</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="nb">slice</span><span class="p">)</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">IndexError</span><span class="p">(</span>
-                <span class="s2">"aligned axis </span><span class="si">{}</span><span class="s2"> requires multidimensional slice."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">)</span>
-            <span class="p">)</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="p">(</span><span class="nb">slice</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">IndexError</span><span class="p">(</span>
+                    <span class="s2">"aligned axis </span><span class="si">{}</span><span class="s2"> requires multidimensional index."</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">)</span>
+                <span class="p">)</span>
+        <span class="c1"># Only to reject unsupported keys, as NumPy would accept them.</span>
+        <span class="n">key_layout</span><span class="p">(</span>
+            <span class="n">key</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="n">key</span><span class="p">,),</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="o">.</span><span class="n">ndim</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_axis</span><span class="p">,</span> <span class="n">_SUPPORTED_KEYS</span>
+        <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_data</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span></div>
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [7.8.1](https://github.com/deepgenomics/GenomeKit/compare/v7.8.0...v7.8.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* IntervalData __getitem__ doesn't return copy of data on disjoint regions ([#272](https://github.com/deepgenomics/GenomeKit/issues/272)) ([e336ff7](https://github.com/deepgenomics/GenomeKit/commit/e336ff73c2ed2f6db31dbf87aa6c5285cf3f79eb))
+* IntervalData write fails with single-length Interval-like objects ([#268](https://github.com/deepgenomics/GenomeKit/issues/268)) ([ee18a3c](https://github.com/deepgenomics/GenomeKit/commit/ee18a3c321cf97719f9933211218aaf59ab3957b))
+
 ## [7.8.0](https://github.com/deepgenomics/GenomeKit/compare/v7.7.0...v7.8.0) (2026-11-17)
 
 

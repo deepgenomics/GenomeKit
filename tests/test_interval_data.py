@@ -601,6 +601,34 @@ class TestIntervalDataSliceInterval(unittest.TestCase):
                 self.assertEqual(0, len([x for x in sliced]))
                 _assert_writes_back(interval_data, sliced, data, data[0:0])
 
+    def test_empty_opposite_strand(self):
+        data = np.arange(0, 10 * self.num_bases).reshape(self.num_bases, 10)
+        for strand in ("+", "-"):
+            with self.subTest(strand=strand):
+                position = Interval('chr1', strand, 100, 100, self.genome)
+                interval = position.expand(0, self.num_bases)
+                key = interval.end5.as_opposite_strand()
+                interval_data = IntervalData(interval, deepcopy(data))
+                sliced = interval_data[key]
+                self.assertEqual(key, sliced.interval)
+                self.assertEqual(0, len(sliced))
+                self.assertEqual((0, 10), sliced.data.shape)
+                interval_data[key] = -1
+                np.testing.assert_array_equal(data, interval_data.data)
+
+    def test_empty_opposite_strand_dis(self):
+        data = np.arange(0, 10 * self.num_bases).reshape(self.num_bases, 10)
+        for name, dis in _dis_cases(self.num_bases):
+            with self.subTest(name):
+                key = dis.end5.as_opposite_strand()
+                interval_data = IntervalData(dis, deepcopy(data))
+                sliced = interval_data[key]
+                self.assertEqual(key, sliced.interval)
+                self.assertEqual(0, len(sliced))
+                self.assertEqual((0, 10), sliced.data.shape)
+                interval_data[key] = -1
+                np.testing.assert_array_equal(data, interval_data.data)
+
     def test_full(self):
         position = Interval('chr1', '+', 100, 100, self.genome)
         interval = position.expand(0, self.num_bases)

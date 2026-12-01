@@ -308,6 +308,9 @@ class IntervalData:
                     "interval {} does not contain {}".format(interval, interval_slice)
                 )
 
+            if len(opp_strand) == 0:
+                return slice(0, 0, -1)
+
             stop = abs(opp_strand.end5.start - interval.end5.start) - 1
             start = stop + len(opp_strand)
             if stop < 0:
